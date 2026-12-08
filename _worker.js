@@ -490,6 +490,7 @@ async function handleSubInfo(request, env) {
     ok: true,
     uuid: uuid || null,
     url: uuid ? `${origin}/${uuid}` : null,
+    xray_url: uuid ? `${origin}/${uuid}/xray` : null,
     has_content: !!content,
     source,
     kv_bound: !!env.USQUE_KV,
@@ -2787,6 +2788,198 @@ async function handleVpngateSubscription(request) {
   }
 }
 
+/* ==================== Xray / v2rayNG MASQUE subscription ==================== */
+/**
+ * 输出 v2rayNG 2.4.5+ 原生可识别的 masque:// 分享链接（每行一条）。
+ * WARP 形态：私钥放在 userinfo，另带 publickey / address / dns 等查询参数。
+ * 导入后类型为 MASQUE，可在 v2rayNG 界面直接编辑，不再是 Custom。
+ * 仅含 WARP/MASQUE 节点，不含免费落地 / VPNGate。
+ */
+function encodeURIComponentSafe(s) {
+  return encodeURIComponent(String(s ?? "")).replace(/%20/g, "+");
+}
+
+/**
+ * 生成单条 masque:// 链接（WARP 设备密钥形态）
+ * masque://<privateKey>@<server>:<port>?type=masque&security=tls&alpn=h3&sni=...&publickey=...&address=...&dns=...&path=...#remark
+ */
+function buildMasqueShareLink(name, server, port, o, cfg) {
+  const use = cfg || o.source;
+  if (!use || !use.private_key || !use.endpoint_pub_key) {
+    throw new Error("缺少 MASQUE private_key / endpoint_pub_key");
+  }
+  const ips = cfg
+    ? { v4: cidr4S(cfg.ipv4 || ""), v6: cidr6S(cfg.ipv6 || "") }
+    : innerIpsS(o);
+  const addresses = [];
+  if (ips.v4) addresses.push(ips.v4);
+  if (ips.v6) addresses.push(ips.v6);
+  if (!addresses.length) addresses.push("172.16.0.2/32");
+
+  const net = String(o.network || "quic").toLowerCase();
+  const alpn = net === "h2" || net === "h3-l4proxy" ? "h2" : "h3";
+  const sni = String(o.sni || "speed.cloudflare.com").trim() || "speed.cloudflare.com";
+  const dnsList =
+    Array.isArray(o.dns) && o.dns.length
+      ? o.dns.filter((d) => /^\d{1,3}(\.\d{1,3}){3}$/.test(d) || String(d).includes(":"))
+      : ["1.1.1.1", "8.8.8.8"];
+  const publicKey = pemBodyS(use.endpoint_pub_key);
+  // 私钥：去掉 PEM 头尾与空白，与 Clash / Xray 侧一致
+  const privateKey = String(use.private_key || "")
+    .replace(/-----BEGIN[^-]+-----/g, "")
+    .replace(/-----END[^-]+-----/g, "")
+    .replace(/\s+/g, "")
+    .trim();
+
+  // IPv6 主机需加方括号
+  const hostPart = String(server).includes(":") ? `[${server}]` : String(server);
+  const path = "/.well-known/masque/ip/{target}/{ipproto}/";
+
+  const qs = [
+    "type=masque",
+    "security=tls",
+    `alpn=${encodeURIComponentSafe(alpn)}`,
+    `sni=${encodeURIComponentSafe(sni)}`,
+    `host=${encodeURIComponentSafe(sni)}`,
+    `path=${encodeURIComponentSafe(path)}`,
+    `publickey=${encodeURIComponentSafe(publicKey)}`,
+    `address=${encodeURIComponentSafe(addresses.join(","))}`,
+    `dns=${encodeURIComponentSafe(dnsList.join(","))}`
+  ].join("&");
+
+  const remark = encodeURIComponent(String(name || "MASQUE").replace(/\s+/g, " ").trim());
+  // userinfo = 私钥（WARP 形态）；不要对私钥做双重编码，只做必要的 URI 安全处理
+  const userinfo = encodeURIComponent(privateKey);
+  return `masque://${userinfo}@${hostPart}:${Number(port) || 443}?${qs}#${remark}`;
+}
+
+function buildXraySubscription(source, sourceInner, uiRaw) {
+  if (!source || !source.private_key || !source.endpoint_pub_key) {
+    throw new Error("KV 中缺少有效的外层 config.json（private_key / endpoint_pub_key）");
+  }
+  const ui = mergeUiSettings(uiRaw);
+  const o = optsFromUi(ui, source);
+  const pairs = connectionPairsS(o);
+  const links = [];
+
+  pairs.forEach(([server, port], i) => {
+    const name = nodeNameS(server, port, i, o);
+    try {
+      links.push(buildMasqueShareLink(name, server, port, o, null));
+    } catch (_) {}
+  });
+
+  if (sourceInner && sourceInner.private_key && sourceInner.endpoint_pub_key) {
+    momConnectionPairsS(o).forEach(([server, port], i) => {
+      const name = momNodeNameS(server, port, i, o);
+      try {
+        links.push(buildMasqueShareLink(name, server, port, o, sourceInner));
+      } catch (_) {}
+    });
+  }
+
+  return {
+    links,
+    nodes: links.length,
+    profile: o.profile || "MASQUE-Pro",
+    generated_at: new Date().toISOString()
+  };
+}
+
+/** 标准订阅：整段 base64；?raw=1 或 Accept 含 text 时返回明文多行 masque:// */
+function encodeSubscriptionBody(links, preferRaw) {
+  const plain = links.join("\n") + (links.length ? "\n" : "");
+  if (preferRaw) return { body: plain, contentType: "text/plain; charset=UTF-8", encoding: "plain" };
+  // btoa 在 Worker 可用；处理非 Latin1 时用 TextEncoder
+  let b64;
+  try {
+    b64 = btoa(plain);
+  } catch {
+    const bytes = new TextEncoder().encode(plain);
+    let bin = "";
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    b64 = btoa(bin);
+  }
+  return { body: b64, contentType: "text/plain; charset=UTF-8", encoding: "base64" };
+}
+
+async function handleXraySubscription(request, env) {
+  const uuid = String(env.SUB_UUID || "");
+  const url = new URL(request.url);
+  const preferRaw =
+    url.searchParams.get("raw") === "1" ||
+    url.searchParams.get("format") === "plain" ||
+    /text\/plain/i.test(request.headers.get("Accept") || "");
+
+  if (!uuid) {
+    return json({ message: "订阅未配置（缺少 SUB_UUID 环境变量）" }, 503);
+  }
+  if (!env.USQUE_KV) {
+    return new Response("# 未绑定 KV。请先绑定 USQUE_KV 并完成一键注册。\n", {
+      status: 200,
+      headers: {
+        "Content-Type": "text/plain; charset=UTF-8",
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff"
+      }
+    });
+  }
+
+  let outer = null;
+  let inner = null;
+  let settings = null;
+  try {
+    outer = await loadOuterConfig(env);
+    inner = await loadInnerConfig(env);
+    settings = await loadUiSettings(env);
+  } catch (e) {
+    return new Response("# 读取 KV 失败: " + String(e?.message || e) + "\n", {
+      status: 500,
+      headers: { "Content-Type": "text/plain; charset=UTF-8", "Cache-Control": "no-store" }
+    });
+  }
+
+  if (!outer || !outer.private_key) {
+    return new Response(
+      "# 尚无外层 config。请登录管理页完成「一键注册」后再拉取 Xray 订阅。\n",
+      {
+        status: 200,
+        headers: {
+          "Content-Type": "text/plain; charset=UTF-8",
+          "Cache-Control": "no-store",
+          "X-Content-Type-Options": "nosniff"
+        }
+      }
+    );
+  }
+
+  try {
+    const built = buildXraySubscription(outer, inner, settings);
+    const { body, contentType, encoding } = encodeSubscriptionBody(built.links, preferRaw);
+    const host = (url.hostname || "").trim() || "usque";
+    return new Response(body, {
+      status: 200,
+      headers: {
+        "Content-Type": contentType,
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+        "Profile-Title": host + "-xray",
+        "Profile-Update-Interval": "12",
+        "X-Usque-Format": "masque-uri",
+        "X-Usque-Encoding": encoding,
+        "X-Usque-Nodes": String(built.nodes),
+        "X-Usque-Generated-At": built.generated_at,
+        "Access-Control-Allow-Origin": "*"
+      }
+    });
+  } catch (e) {
+    return new Response("# 生成 Xray 订阅失败: " + String(e?.message || e) + "\n", {
+      status: 500,
+      headers: { "Content-Type": "text/plain; charset=UTF-8", "Cache-Control": "no-store" }
+    });
+  }
+}
+
 /* ---------------- 主入口 ---------------- */
 
 export default {
@@ -2799,6 +2992,21 @@ export default {
     // 1) 主订阅端点：/{SUB_UUID} 不校验登录（一份 YAML = WARP + 可选免费落地 + 可选 VPNGate）
     if (subUuid && path === `/${subUuid}`) {
       return handleSubscription(request, env);
+    }
+
+    // 1x) Xray / v2rayNG MASQUE 订阅：/{SUB_UUID}/xray
+    if (subUuid && (path === `/${subUuid}/xray` || path === `/${subUuid}/xray.json`)) {
+      if (request.method === "OPTIONS") {
+        return new Response(null, {
+          status: 204,
+          headers: {
+            "Access-Control-Allow-Origin": "*",
+            "Access-Control-Allow-Methods": "GET, OPTIONS",
+            "Access-Control-Allow-Headers": "*"
+          }
+        });
+      }
+      return handleXraySubscription(request, env);
     }
 
     // 1b) VPNGate 节点源（不是独立订阅；仅供主订阅里的 proxy-providers 拉取 OpenVPN 列表）

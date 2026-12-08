@@ -2103,36 +2103,40 @@ function formatSubBytes(n){
 
 async function refreshSubInfo(showToast=false){
   const input=$("subUrlInput");
+  const xrayInput=$("subXrayUrlInput");
   try{
     const info=await fetchSubInfo();
     subInfoCache=info;
     if(input)input.value=info.url||"";
+    if(xrayInput)xrayInput.value=info.xray_url||"";
     const parts=[];
     if(!info.kv_bound)parts.push("⚠ 未绑定 KV（变量名须为 <code>USQUE_KV</code>）");
     else parts.push("✅ KV 已绑定");
     if(!info.uuid)parts.push("⚠ 未配置 <code>SUB_UUID</code>");
     else parts.push("✅ SUB_UUID 已配置");
+    if(info.xray_url)parts.push(`📦 Xray 订阅：<code>${info.xray_url}</code>（实时生成，无需推送）`);
     if(info.auto_rebuild){
       parts.push(`🔄 自动重建：已开启（TTL ${info.sub_ttl_hours||4} 小时，订阅拉取时过期会服务端重建）`);
       if(info.has_outer_config)parts.push("✅ 外层 config 已就绪，可自动生成");
       else parts.push("⚠ 外层 config 未注册，自动重建不可用");
     }
     if(info.has_content){
-      parts.push(`✅ 已有订阅内容（${formatSubBytes(info.bytes)}，来源 ${info.source||"?"}）`);
+      parts.push(`✅ 已有 Clash 订阅内容（${formatSubBytes(info.bytes)}，来源 ${info.source||"?"}）`);
       if(info.sub_fresh===false)parts.push("⏳ 内容已过期，下次客户端刷新订阅时将自动重建");
       else if(info.sub_fresh===true)parts.push("✅ 内容仍在有效期内");
       if(info.meta?.updated_at)parts.push(`更新时间：${formatBeijing(info.meta.updated_at)}`);
       if(info.meta?.expires_at)parts.push(`预计过期：${formatBeijing(info.meta.expires_at)}`);
       if(info.meta?.note)parts.push(`备注：${info.meta.note}`);
     }else{
-      parts.push("尚无内容：完成注册后，客户端刷新订阅即可自动生成；也可手动「推送」或「服务端重建」");
+      parts.push("尚无 Clash 内容：完成注册后，客户端刷新订阅即可自动生成；也可手动「推送」或「服务端重建」");
     }
-    const kind=(!info.kv_bound||!info.uuid)?"warn":(info.has_content?"ok":"warn");
+    const kind=(!info.kv_bound||!info.uuid)?"warn":(info.has_content||info.has_outer_config?"ok":"warn");
     setSubStatus(parts.join("<br>"),kind);
     if(showToast)toast("订阅状态已刷新。","success","订阅状态");
     return info;
   }catch(e){
     if(input)input.value="";
+    if(xrayInput)xrayInput.value="";
     setSubStatus("无法读取订阅状态："+e.message+"（若未登录或会话过期，请重新打开本页登录）","error");
     if(showToast)toast("刷新订阅状态失败："+e.message,"error","订阅状态");
     return null;
@@ -2263,8 +2267,13 @@ async function clearSubscription(){
 
 $("copySubUrl")?.addEventListener("click",()=>{
   const v=$("subUrlInput")?.value||"";
-  if(!v){toast("暂无订阅链接，请先配置 SUB_UUID 并刷新状态。","warning","无链接");return}
+  if(!v){toast("暂无 Clash 订阅链接，请先配置 SUB_UUID 并刷新状态。","warning","无链接");return}
   copyText(v,$("copySubUrl"));
+});
+$("copySubXrayUrl")?.addEventListener("click",()=>{
+  const v=$("subXrayUrlInput")?.value||"";
+  if(!v){toast("暂无 Xray 订阅链接，请先配置 SUB_UUID 并完成注册。","warning","无链接");return}
+  copyText(v,$("copySubXrayUrl"));
 });
 $("refreshSubInfo")?.addEventListener("click",()=>refreshSubInfo(true));
 $("pushSubClash")?.addEventListener("click",()=>pushClashToSubscription());

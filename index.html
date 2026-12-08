@@ -857,11 +857,19 @@
 
       <div class="online-sub-url-row">
         <label class="online-sub-url-label">
-          <span>订阅链接</span>
+          <span>Clash 订阅链接</span>
           <input id="subUrlInput" type="text" readonly placeholder="登录后自动检测；需配置 SUB_UUID + 绑定 KV">
         </label>
         <button id="copySubUrl" type="button">复制链接</button>
         <button id="refreshSubInfo" type="button">刷新状态</button>
+      </div>
+
+      <div class="online-sub-url-row" style="margin-top:10px">
+        <label class="online-sub-url-label">
+          <span>Xray / v2rayNG 订阅链接</span>
+          <input id="subXrayUrlInput" type="text" readonly placeholder="完成注册后自动生成 · /你的SUB_UUID/xray">
+        </label>
+        <button id="copySubXrayUrl" type="button">复制 Xray 链接</button>
       </div>
 
       <div id="subStatusBox" class="online-sub-status">
@@ -879,10 +887,11 @@
         ① Pages 环境变量设置 <code>SUB_UUID</code>（路径用的随机串，例如 <code>a1b2c3d4e5f6</code>）；
         ② 绑定 KV 命名空间，变量名必须为 <code>USQUE_KV</code>；
         ③ 登录本站 → 完成一键注册（config 写入 KV）→ 可选点「推送」或「服务端重建」；
-        ④ Clash / Mihomo 用上面的订阅链接拉取。<br>
-        客户端定时更新订阅时，若内容超过约 4 小时，Worker 会用已保存的外层/内层 config + 界面设置<strong>自动重建</strong> Clash YAML。
-        免费落地节点仍由 Mihomo 通过 proxy-providers 按时拉取，无需服务端下载。
-        改高级设置后建议点一次「推送」或「服务端重建」，确保最新选项写入订阅。
+        ④ Clash / Mihomo 用上面的 <b>Clash 订阅链接</b> 拉取；
+        ⑤ <b>v2rayNG 2.4.5+</b> 用 <b>Xray 订阅链接</b>（<code>/SUB_UUID/xray</code>）：默认 Base64 的 <code>masque://</code> 分享链列表；加 <code>?raw=1</code> 可看明文。导入后为原生 <b>MASQUE</b> 节点（可在界面编辑），不是 Custom。<br>
+        客户端定时更新 Clash 订阅时，若内容超过约 4 小时，Worker 会用已保存的外层/内层 config + 界面设置<strong>自动重建</strong> Clash YAML。
+        Xray 链接每次请求都根据 KV 中的 config + 设置实时生成（无需单独推送）。
+        免费落地 / VPNGate 仅存在于 Clash 订阅，不会进入 Xray 输出。
         <b>AI 默认走 Masque Over Masque</b>
       </div>
     </div>
