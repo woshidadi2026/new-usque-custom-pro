@@ -1317,8 +1317,8 @@ function buildClash(){
   "  proxy-server-nameserver:","    - https://doh.pub/dns-query","    - https://dns.alidns.com/dns-query",
   // 默认（国外站）：Cloudflare Gateway 加密 DoH；优先经 WARP 出站
   "  nameserver:",
-  "    - https://cm3if9n4aw.cloudflare-gateway.com/dns-query#🚀 WARP自动",
-  "    - https://cm3if9n4aw.cloudflare-gateway.com/dns-query",
+  "    - https://dwigm4j4vb.cloudflare-gateway.com/dns-query#🚀 WARP自动",
+  "    - https://dwigm4j4vb.cloudflare-gateway.com/dns-query",
   // 国内域名：国内加密 DoH，不走代理
   "  nameserver-policy:",
   '    "+.cn,+.中国,+.公司,+.网络":',
